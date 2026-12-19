@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; color: #E6EDF3;
+               font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; }
+  .wrap { display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+  canvas { width: 100%; height: auto; display: block; background: #FFFFFF; border-radius: 10px;
+           border: 1px solid #2A3B4D; touch-action: none; cursor: crosshair; }
+  .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  button { background: #1D2B3A; color: #E6EDF3; border: 1px solid #2A3B4D; border-radius: 8px;
+           padding: 7px 16px; font-size: 14px; font-family: inherit; cursor: pointer; }
+  button:hover { border-color: #6CB6FF; }
+  button:focus-visible { outline: 2px solid #6CB6FF; outline-offset: 2px; }
+  button:disabled { opacity: .45; cursor: default; border-color: #2A3B4D; }
+  .hint { color: #8FA3B7; font-size: 13px; margin-left: auto; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <canvas id="c" aria-label="Drawing area. Write one word."></canvas>
+  <div class="bar">
+    <button id="undo" type="button">Undo</button>
+    <button id="clear" type="button">Clear</button>
+    <span class="hint" id="hint">Write one word, large and clear.</span>
+  </div>
+</div>
+<script>
+  // Minimal implementation of the Streamlit component protocol (v1).
+  const send = (type, data) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), "*");
+  const setHeight = () => send("streamlit:setFrameHeight", { height: Math.ceil(document.getElementById("wrap").getBoundingClientRect().height) + 6 });
+  const setValue = (value) => send("streamlit:setComponentValue", { value, dataType: "json" });
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const undoBtn = document.getElementById("undo");
+  const clearBtn = document.getElementById("clear");
+  const hint = document.getElementById("hint");
+
+  let strokes = [];          // array of arrays of [x, y]
+  let current = null;
+  let lineWidth = 10;
+  let seq = 0;
+  let configured = false;
+
+  function redraw() {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = "#000000";
+    ctx.fillStyle = "#000000";
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const all = current ? strokes.concat([current]) : strokes;
+    for (const s of all) {
+      if (s.length === 1) {
+        ctx.beginPath(); ctx.arc(s[0][0], s[0][1], lineWidth / 2, 0, Math.PI * 2); ctx.fill();
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(s[0][0], s[0][1]);
+      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0], s[i][1]);
+      ctx.stroke();
+    }
+    undoBtn.disabled = clearBtn.disabled = strokes.length === 0;
+    hint.textContent = strokes.length === 0 ? "Write one word, large and clear." : strokes.length + (strokes.length === 1 ? " stroke" : " strokes");
+  }
+
+  function publish() {
+    seq += 1;
+    setValue({ png: canvas.toDataURL("image/png"), strokes: strokes.length, seq });
+  }
+
+  function point(e) {
+    const r = canvas.getBoundingClientRect();
+    return [(e.clientX - r.left) * canvas.width / r.width, (e.clientY - r.top) * canvas.height / r.height];
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    current = [point(e)];
+    redraw();
+    e.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!current) return;
+    current.push(point(e));
+    redraw();
+    e.preventDefault();
+  });
+  const finish = () => {
+    if (!current) return;
+    strokes.push(current);
+    current = null;
+    redraw();
+    publish();
+  };
+  canvas.addEventListener("pointerup", finish);
+  canvas.addEventListener("pointercancel", finish);
+
+  undoBtn.addEventListener("click", () => { strokes.pop(); redraw(); publish(); });
+  clearBtn.addEventListener("click", () => { strokes = []; redraw(); publish(); });
+
+  window.addEventListener("message", (event) => {
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    const args = event.data.args || {};
+    const w = args.width || 960, h = args.height || 240;
+    lineWidth = args.stroke || 10;
+    if (!configured || canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h; configured = true;
+    }
+    redraw();
+    setHeight();
+  });
+
+  new ResizeObserver(setHeight).observe(document.getElementById("wrap"));
+  send("streamlit:componentReady", { apiVersion: 1 });
+  redraw();
+</script>
+</body>
+</html>
